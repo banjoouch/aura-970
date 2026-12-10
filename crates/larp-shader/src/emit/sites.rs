@@ -67,7 +67,10 @@ pub(crate) use plan::note;
 /// [`TABLE`] and every check passes; non-listed programs return `None` before
 /// entering [`plan`].
 pub fn substituted(c: &crate::Container, native: &crate::NativeProgram, p: &Program) -> Option<Program> {
-    if !listed(super::by_hash::hash(c)) {
+    // Host-query substitutions target D3D12 acceleration structures. In software mode there
+    // are no host structures: preserve the console's original BVH walks so bvh() lowers their
+    // node tests into ordinary DXIL operations over the title-owned structure memory.
+    if crate::soft_rt() || !listed(super::by_hash::hash(c)) {
         return None;
     }
     plan::substituted(c, native, p)
