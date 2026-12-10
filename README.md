@@ -85,25 +85,23 @@ AURA is not affiliated with any of the projects above. / O AURA não tem víncul
 
 ## GTX 970 / Maxwell 2.0 compatibility status
 
-The GTX 970 (GM204, compute capability 5.2) has no native DXR, mesh-shader, or
-amplification-shader hardware. A compatibility path must therefore translate
-these features to conventional D3D12 work; reporting native support would be
-incorrect.
+The experimental `gtx970-software-raytracing` branch now has a software-RT routing fix:
+with `LARP_SOFT_RT=1`, it leaves the title's original `XboxBvhBuilder` and BVH data
+in title memory, and keeps the translated `image_bvh_intersect_ray` /
+`image_bvh64_intersect_ray` node tests instead of substituting host-DXR ray queries.
+`LARP_SOFT_RT_MISS=1` still deliberately forces every ray to miss and is a diagnostic
+fallback, not real tracing.
 
-The experimental `gtx970-software-raytracing` work is not a claim of complete
-GTX 970 support. In particular, the existing `LARP_SOFT_RT_MISS` mode makes
-software ray queries return misses and is only a visual fallback. A real
-software-ray-tracing implementation needs a software BVH builder/traverser,
-including instance transforms, triangle intersections, masks, hit ordering,
-and synchronization with the title's structure lifetime.
+This software-RT path has **not** yet been compiled or verified on a physical GTX 970.
+The branch still requires host `SV_Barycentrics` and D3D12 mesh shaders at shader model
+6.6. There is no compute-based mesh/amplification-shader or barycentric fallback yet, and
+the translated shader/binding path is built around newer D3D12 shader capabilities.
+`LARP_SOFT_RT=1` does not bypass those requirements. Consequently, this branch is
+**not yet a working GTX 970 build**. Do not remove the capability check until the
+compute fallback is implemented and validated; doing so would only turn a clear startup
+error into pipeline-creation or draw failures.
 
-Mesh-shader emulation is a separate fallback: execute meshlet/task work in
-compute shaders, write bounded vertex and index/indirect-argument buffers,
-then issue ordinary indexed or indirect draws. It cannot provide hardware
-mesh-shader performance, and the translation layer must preserve shader
-semantics (group-shared memory, barriers, payloads, culling, output limits,
-and dispatch dimensions) before enabling it for a title.
-
-Until those pieces are implemented and tested on a physical GM204 card, the
-GTX 970 status is **experimental / not yet supported**. The normal NVIDIA
-GTX 16-series configuration remains the documented target.
+The target design for mesh-shader emulation is to lower mesh/task work to compute,
+write bounded vertex/index and indirect-argument buffers, then issue conventional
+indexed/indirect draws while preserving group barriers, payloads, culling, output limits,
+and per-primitive data. This is not implemented yet.
