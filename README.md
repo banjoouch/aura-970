@@ -82,3 +82,28 @@ AURA is not affiliated with any of the projects above. / O AURA não tem víncul
 
 ## License / Licença
 [GPL-3.0-or-later](LICENSE).
+
+## GTX 970 / Maxwell 2.0 compatibility status
+
+The GTX 970 (GM204, compute capability 5.2) has no native DXR, mesh-shader, or
+amplification-shader hardware. A compatibility path must therefore translate
+these features to conventional D3D12 work; reporting native support would be
+incorrect.
+
+The experimental `gtx970-software-raytracing` work is not a claim of complete
+GTX 970 support. In particular, the existing `LARP_SOFT_RT_MISS` mode makes
+software ray queries return misses and is only a visual fallback. A real
+software-ray-tracing implementation needs a software BVH builder/traverser,
+including instance transforms, triangle intersections, masks, hit ordering,
+and synchronization with the title's structure lifetime.
+
+Mesh-shader emulation is a separate fallback: execute meshlet/task work in
+compute shaders, write bounded vertex and index/indirect-argument buffers,
+then issue ordinary indexed or indirect draws. It cannot provide hardware
+mesh-shader performance, and the translation layer must preserve shader
+semantics (group-shared memory, barriers, payloads, culling, output limits,
+and dispatch dimensions) before enabling it for a title.
+
+Until those pieces are implemented and tested on a physical GM204 card, the
+GTX 970 status is **experimental / not yet supported**. The normal NVIDIA
+GTX 16-series configuration remains the documented target.
