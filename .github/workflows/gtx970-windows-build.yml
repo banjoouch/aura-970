@@ -1,6 +1,7 @@
 name: GTX 970 Windows build
 
 on:
+  workflow_dispatch:
   push:
     branches: ["gtx970-*"]
   pull_request:
