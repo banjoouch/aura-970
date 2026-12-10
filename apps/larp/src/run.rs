@@ -394,7 +394,7 @@ fn bvh_builder(image: &larp_loader::LoadedImage, hash: &str) -> Result<()> {
     // into the host-DXR path (which would otherwise suppress the title's structures).
     if larp_shader::soft_rt() {
         tracing::info!(
-            "LARP_SOFT_RT: preserving XboxBvhBuilder and title-owned BVH memory;              ray walks use the translated DXIL node-intersection path"
+            "LARP_SOFT_RT: preserving XboxBvhBuilder and title-owned BVH memory; ray walks use the translated DXIL node-intersection path"
         );
         return Ok(());
     }
