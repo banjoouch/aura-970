@@ -73,6 +73,8 @@ fn build() -> &'static [u8; 32] {
         // And whether the host runs waves of 32 (wave64 programs are made
         // for them then): known once the host is made, as it is now.
         hash.update(&[u8::from(larp_shader::emit::host_uses_wave32())]);
+        // The host may select software BVH traversal automatically below DXR 1.1.
+        hash.update(&[u8::from(larp_shader::soft_rt())]);
         // Pixel shaders may read barycentrics from generated geometry-stage inputs.
         hash.update(&[u8::from(larp_shader::emit::barycentrics_emulated())]);
         hash.update(&larp_shader::emit::host_float_bits().to_le_bytes());

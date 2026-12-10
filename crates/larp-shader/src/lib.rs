@@ -132,15 +132,28 @@ pub fn aux_sources() -> &'static [&'static str] {
 /// The title's walks are kept as translated (the console's node test, emulated in plain
 /// DXIL, no ray queries), the console's own structure builder builds the structures in title
 /// memory, and replacements that trace host structures are not used. Read once.
+static SOFT_OVERRIDE: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(-1);
+
+/// Set the host-selected software BVH path before shader translation.
+pub fn set_soft_rt(on: bool) {
+    SOFT_OVERRIDE.store(if on { 1 } else { 0 }, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn soft_rt() -> bool {
-    static SOFT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SOFT.get_or_init(|| {
-        let v = std::env::var_os("LARP_SOFT_RT");
-        v.as_deref().and_then(|v| v.to_str()).is_some_and(|v| {
-            let v = v.trim();
-            !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("off") && !v.eq_ignore_ascii_case("false")
-        })
-    })
+    match SOFT_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => false,
+        1 => true,
+        _ => {
+            static SOFT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            *SOFT.get_or_init(|| {
+                let v = std::env::var_os("LARP_SOFT_RT");
+                v.as_deref().and_then(|v| v.to_str()).is_some_and(|v| {
+                    let v = v.trim();
+                    !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("off") && !v.eq_ignore_ascii_case("false")
+                })
+            })
+        }
+    }
 }
 
 /// `LARP_SOFT_RT_MISS=1` (with [`soft_rt`]): every node test of a walk answers a miss (a box

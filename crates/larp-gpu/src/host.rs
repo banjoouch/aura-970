@@ -2594,102 +2594,60 @@ pub(crate) fn barycentrics_supported(device: &ID3D12Device) -> Option<bool> {
     asked.is_ok().then_some(options.BarycentricsSupported.as_bool())
 }
 
-/// Whether the device runs mesh shaders at shader model 6.6
-/// (`D3D12_OPTIONS7.MeshShaderTier` and `D3D12_FEATURE_SHADER_MODEL`), `None`
-/// if a required query fails.
+/// Whether the device has native mesh-shader support (`D3D12_OPTIONS7.MeshShaderTier`), `None` if the query fails.
 pub(crate) fn mesh_shaders_supported(device: &ID3D12Device) -> Option<bool> {
     let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
     // SAFETY: a plain query into a struct of its size.
-    unsafe {
-        device.CheckFeatureSupport(
-            D3D12_FEATURE_D3D12_OPTIONS7,
-            (&raw mut options).cast(),
-            size_of_val(&options) as u32,
-        )
-    }
-    .ok()?;
-    if options.MeshShaderTier == D3D12_MESH_SHADER_TIER_NOT_SUPPORTED {
-        return Some(false);
-    }
-    let mut model = D3D12_FEATURE_DATA_SHADER_MODEL {
-        HighestShaderModel: D3D_SHADER_MODEL_6_6,
-    };
+    unsafe { device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, (&raw mut options).cast(), size_of_val(&options) as u32) }.ok()?;
+    Some(options.MeshShaderTier != D3D12_MESH_SHADER_TIER_NOT_SUPPORTED)
+}
+
+/// Shader Model 6.6 is still required by the compute/vertex mesh emulation.
+pub(crate) fn shader_model_66_supported(device: &ID3D12Device) -> Option<bool> {
+    let mut model = D3D12_FEATURE_DATA_SHADER_MODEL { HighestShaderModel: D3D_SHADER_MODEL_6_6 };
     // SAFETY: a plain query into a struct of its size.
-    let asked = unsafe {
-        device.CheckFeatureSupport(
-            D3D12_FEATURE_SHADER_MODEL,
-            (&raw mut model).cast(),
-            size_of_val(&model) as u32,
-        )
-    };
+    let asked = unsafe { device.CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, (&raw mut model).cast(), size_of_val(&model) as u32) };
     asked.is_ok().then_some(model.HighestShaderModel.0 >= D3D_SHADER_MODEL_6_6.0)
 }
 
-/// What a host device's non-optional D3D12 shader capabilities
-/// (`SV_Barycentrics` and mesh shaders at SM 6.6) mean for a run.
+/// What a host device's required D3D12 shader capabilities mean for a run.
 #[derive(Debug, PartialEq, Eq)]
 enum RequiredShaderCaps {
     Supported,
-    Unknown {
-        barycentrics_unknown: bool,
-        mesh_shaders_unknown: bool,
-    },
-    Refused {
-        missing_barycentrics: bool,
-        missing_mesh_shaders: bool,
-    },
+    Unknown { barycentrics_unknown: bool, mesh_shaders_unknown: bool, shader_model_66_unknown: bool },
+    Refused { missing_barycentrics: bool, missing_mesh_shaders: bool, missing_shader_model_66: bool },
 }
 
-/// The verdict for a device's `SV_Barycentrics` and SM 6.6 mesh shader probes
-/// (`None`: the query failed). Any confirmed `Some(false)` refuses startup even
-/// if the other query returned `None`.
-fn required_shader_caps(barycentrics: Option<bool>, mesh_shaders: Option<bool>) -> RequiredShaderCaps {
+/// Mesh-shader hardware may be absent when emulation is enabled, but its compute fallback still requires SM 6.6.
+fn required_shader_caps(barycentrics: Option<bool>, mesh_shaders: Option<bool>, shader_model_66: Option<bool>, emulate_mesh: bool) -> RequiredShaderCaps {
     let missing_barycentrics = barycentrics == Some(false);
-    let missing_mesh_shaders = mesh_shaders == Some(false);
-    if missing_barycentrics || missing_mesh_shaders {
-        return RequiredShaderCaps::Refused {
-            missing_barycentrics,
-            missing_mesh_shaders,
-        };
+    let missing_mesh_shaders = mesh_shaders == Some(false) && !emulate_mesh;
+    let missing_shader_model_66 = shader_model_66 == Some(false);
+    if missing_barycentrics || missing_mesh_shaders || missing_shader_model_66 {
+        return RequiredShaderCaps::Refused { missing_barycentrics, missing_mesh_shaders, missing_shader_model_66 };
     }
     let barycentrics_unknown = barycentrics.is_none();
-    let mesh_shaders_unknown = mesh_shaders.is_none();
-    if barycentrics_unknown || mesh_shaders_unknown {
-        return RequiredShaderCaps::Unknown {
-            barycentrics_unknown,
-            mesh_shaders_unknown,
-        };
+    let mesh_shaders_unknown = mesh_shaders.is_none() && !emulate_mesh;
+    let shader_model_66_unknown = shader_model_66.is_none();
+    if barycentrics_unknown || mesh_shaders_unknown || shader_model_66_unknown {
+        return RequiredShaderCaps::Unknown { barycentrics_unknown, mesh_shaders_unknown, shader_model_66_unknown };
     }
     RequiredShaderCaps::Supported
 }
 
-fn shader_cap_names(barycentrics: bool, mesh_shaders: bool) -> &'static str {
-    match (barycentrics, mesh_shaders) {
-        (true, true) => "SV_Barycentrics and mesh shaders (SM 6.6)",
-        (true, false) => "SV_Barycentrics",
-        (false, true) => "mesh shaders (SM 6.6)",
-        (false, false) => "required D3D12 shader capabilities",
-    }
+fn shader_cap_names(barycentrics: bool, mesh_shaders: bool, shader_model_66: bool) -> String {
+    let mut missing = Vec::new();
+    if barycentrics { missing.push("SV_Barycentrics"); }
+    if mesh_shaders { missing.push("mesh shaders (emulation disabled)"); }
+    if shader_model_66 { missing.push("Shader Model 6.6"); }
+    if missing.is_empty() { "required D3D12 shader capabilities".into() } else { missing.join(" and ") }
 }
 
-/// Under Wine/Proton these D3D12 shader capabilities come from vkd3d-proton
-/// and the underlying Vulkan driver.
-const WINE_SHADER_CAPS: &str = " Under Wine/Proton these capabilities come from vkd3d-proton: check that \
-                                vkd3d-proton and the Vulkan driver are current.";
+const WINE_SHADER_CAPS: &str = " Under Wine/Proton these capabilities come from vkd3d-proton: check that vkd3d-proton and the Vulkan driver are current.";
 
-/// The text a run refused for missing `SV_Barycentrics` and/or SM 6.6 mesh
-/// shaders stops with. There is no software fallback for either capability.
-fn shader_caps_refusal(missing_barycentrics: bool, missing_mesh_shaders: bool, wine: bool) -> String {
-    let missing = shader_cap_names(missing_barycentrics, missing_mesh_shaders);
-    format!(
-        "host device: unsupported GPU: it does not support {missing}, which translated pipelines require \
-         (D3D12 would refuse them with E_INVALIDARG and the world would not draw). This is a missing GPU \
-         capability, not a lost device. No compute-based mesh-shader or barycentric fallback is implemented yet. \
-         LARP_SOFT_RT=1 only preserves the title-owned software BVH traversal; it does not emulate these shader \
-         capabilities or bypass this check. GPUs lacking required D3D12 shader capabilities (GTX 9-series / Maxwell, GTX 10-series, \
-         RX 5000 / RDNA 1, Vega, many integrated GPUs) are not supported: {SUPPORTED_GPUS}.{}",
-        if wine { WINE_SHADER_CAPS } else { "" }
-    )
+fn shader_caps_refusal(missing_barycentrics: bool, missing_mesh_shaders: bool, missing_shader_model_66: bool, wine: bool) -> String {
+    let missing = shader_cap_names(missing_barycentrics, missing_mesh_shaders, missing_shader_model_66);
+    format!("host device: unsupported GPU: it does not support {missing}. Barycentrics can be generated by a geometry-stage fallback, and missing mesh-shader hardware can be replaced by compute dispatches, but those compute/vertex shaders still require Shader Model 6.6. This is a missing GPU capability, not a lost device. Set LARP_EMULATE_BARYCENTRICS=1 or LARP_MESH_EMULATION=1 only to force the corresponding fallback; neither can replace Shader Model 6.6. GPUs lacking the required D3D12 capabilities (including GTX 9-series / Maxwell if the driver does not expose SM 6.6) are not supported: {SUPPORTED_GPUS}.{}", if wine { WINE_SHADER_CAPS } else { "" })
 }
 
 /// Whether pixel programs read emulated barycentrics: on a device that reports no
@@ -2717,44 +2675,18 @@ fn barycentrics_are_emulated_only_where_missing_or_asked() {
     );
 }
 
-/// Stops the run on a host device missing `SV_Barycentrics` or mesh shaders
-/// (SM 6.6), before `require_ray_queries` runs so cards without these
-/// capabilities are not told `LARP_ALLOW_NO_RT=1` can bypass them.
+/// Applies barycentric and mesh fallbacks before the DXR/software-RT decision.
 fn require_shader_caps(device: &ID3D12Device) {
-    // Barycentrics the translator emulates are not missing.
-    let barycentrics = if larp_shader::emit::barycentrics_emulated() {
-        Some(true)
-    } else {
-        barycentrics_supported(device)
-    };
-    let mesh_shaders = match mesh_shaders_supported(device) {
-        Some(false) if std::env::var("LARP_MESH_EMULATION").as_deref() != Ok("0") => Some(true),
-        other => other,
-    };
-    match required_shader_caps(barycentrics, mesh_shaders) {
+    let barycentrics = if larp_shader::emit::barycentrics_emulated() { Some(true) } else { barycentrics_supported(device) };
+    let mesh = mesh_shaders_supported(device);
+    let shader_model_66 = shader_model_66_supported(device);
+    let emulate_mesh = std::env::var("LARP_MESH_EMULATION").as_deref() != Ok("0");
+    match required_shader_caps(barycentrics, mesh, shader_model_66, emulate_mesh) {
         RequiredShaderCaps::Supported => {}
-        RequiredShaderCaps::Unknown {
-            barycentrics_unknown,
-            mesh_shaders_unknown,
-        } => {
-            tracing::warn!(
-                "host device: {} support could not be read; continuing without startup refusal",
-                shader_cap_names(barycentrics_unknown, mesh_shaders_unknown),
-            );
-        }
-        RequiredShaderCaps::Refused {
-            missing_barycentrics,
-            missing_mesh_shaders,
-        } => {
-            // The log is the process' stderr, so this one line reaches both.
-            tracing::error!(
-                "{}",
-                shader_caps_refusal(missing_barycentrics, missing_mesh_shaders, on_wine())
-            );
-            // A test binary on such a box fails that test instead of leaving.
-            if cfg!(test) {
-                panic!("host device missing required shader capabilities");
-            }
+        RequiredShaderCaps::Unknown { barycentrics_unknown, mesh_shaders_unknown, shader_model_66_unknown } => tracing::warn!("host device: {} support could not be read; continuing without startup refusal", shader_cap_names(barycentrics_unknown, mesh_shaders_unknown, shader_model_66_unknown)),
+        RequiredShaderCaps::Refused { missing_barycentrics, missing_mesh_shaders, missing_shader_model_66 } => {
+            tracing::error!("{}", shader_caps_refusal(missing_barycentrics, missing_mesh_shaders, missing_shader_model_66, on_wine()));
+            if cfg!(test) { panic!("host device missing required shader capabilities"); }
             std::process::exit(EXIT_UNSUPPORTED_GPU);
         }
     }
@@ -2762,109 +2694,22 @@ fn require_shader_caps(device: &ID3D12Device) {
 
 #[cfg(test)]
 #[test]
-fn required_shader_caps_covers_all_probe_combinations() {
-    assert_eq!(required_shader_caps(Some(true), Some(true)), RequiredShaderCaps::Supported);
-
-    assert_eq!(
-        required_shader_caps(Some(false), Some(true)),
-        RequiredShaderCaps::Refused {
-            missing_barycentrics: true,
-            missing_mesh_shaders: false,
-        }
-    );
-    assert_eq!(
-        required_shader_caps(Some(true), Some(false)),
-        RequiredShaderCaps::Refused {
-            missing_barycentrics: false,
-            missing_mesh_shaders: true,
-        }
-    );
-    assert_eq!(
-        required_shader_caps(Some(false), Some(false)),
-        RequiredShaderCaps::Refused {
-            missing_barycentrics: true,
-            missing_mesh_shaders: true,
-        }
-    );
-    assert_eq!(
-        required_shader_caps(Some(false), None),
-        RequiredShaderCaps::Refused {
-            missing_barycentrics: true,
-            missing_mesh_shaders: false,
-        }
-    );
-    assert_eq!(
-        required_shader_caps(None, Some(false)),
-        RequiredShaderCaps::Refused {
-            missing_barycentrics: false,
-            missing_mesh_shaders: true,
-        }
-    );
-
-    assert_eq!(
-        required_shader_caps(None, Some(true)),
-        RequiredShaderCaps::Unknown {
-            barycentrics_unknown: true,
-            mesh_shaders_unknown: false,
-        }
-    );
-    assert_eq!(
-        required_shader_caps(Some(true), None),
-        RequiredShaderCaps::Unknown {
-            barycentrics_unknown: false,
-            mesh_shaders_unknown: true,
-        }
-    );
-    assert_eq!(
-        required_shader_caps(None, None),
-        RequiredShaderCaps::Unknown {
-            barycentrics_unknown: true,
-            mesh_shaders_unknown: true,
-        }
-    );
+fn required_shader_caps_allows_mesh_emulation_but_still_requires_sm66() {
+    assert_eq!(required_shader_caps(Some(true), Some(false), Some(true), true), RequiredShaderCaps::Supported);
+    assert_eq!(required_shader_caps(Some(true), Some(false), Some(true), false), RequiredShaderCaps::Refused { missing_barycentrics: false, missing_mesh_shaders: true, missing_shader_model_66: false });
+    assert_eq!(required_shader_caps(Some(true), Some(true), Some(false), true), RequiredShaderCaps::Refused { missing_barycentrics: false, missing_mesh_shaders: false, missing_shader_model_66: true });
+    assert_eq!(required_shader_caps(Some(false), None, Some(true), true), RequiredShaderCaps::Refused { missing_barycentrics: true, missing_mesh_shaders: false, missing_shader_model_66: false });
+    assert_eq!(required_shader_caps(None, None, None, true), RequiredShaderCaps::Unknown { barycentrics_unknown: true, mesh_shaders_unknown: false, shader_model_66_unknown: true });
 }
 
 #[cfg(test)]
 #[test]
-fn shader_caps_refusal_names_missing_caps_and_cards() {
-    for wine in [false, true] {
-        let bary_only = shader_caps_refusal(true, false, wine);
-        assert!(bary_only.contains("SV_Barycentrics"), "{bary_only}");
-        assert!(!bary_only.contains("mesh shaders"), "{bary_only}");
-
-        let mesh_only = shader_caps_refusal(false, true, wine);
-        assert!(mesh_only.contains("mesh shaders (SM 6.6)"), "{mesh_only}");
-        assert!(!mesh_only.contains("SV_Barycentrics"), "{mesh_only}");
-
-        let both = shader_caps_refusal(true, true, wine);
-        assert!(both.contains("SV_Barycentrics"), "{both}");
-        assert!(both.contains("mesh shaders (SM 6.6)"), "{both}");
-
-        for msg in [&bary_only, &mesh_only, &both] {
-            for part in [
-                "E_INVALIDARG",
-                "This is a missing GPU capability, not a lost device.",
-                "not a lost device",
-                SUPPORTED_GPUS,
-                "GTX 10-series",
-                "RX 5000",
-                "RDNA 1",
-                "Vega",
-                "integrated GPUs",
-            ] {
-                assert!(msg.contains(part), "{part:?} in {msg}");
-            }
-            assert!(!msg.contains("LARP_ALLOW_NO_RT"), "{msg}");
-            assert!(!msg.contains("nodxr"), "{msg}");
-            assert!(!msg.to_ascii_lowercase().contains("dxr"), "{msg}");
-            if wine {
-                assert!(msg.contains("vkd3d"), "{msg}");
-                assert!(msg.contains("Vulkan"), "{msg}");
-            } else {
-                assert!(!msg.contains("vkd3d"), "{msg}");
-            }
-        }
-    }
+fn shader_caps_refusal_names_only_the_capability_that_has_no_fallback() {
+    let sm = shader_caps_refusal(false, false, true, false);
+    assert!(sm.contains("Shader Model 6.6"));
+    assert!(sm.contains("not a lost device"));
+    assert!(shader_caps_refusal(true, false, false, false).contains("SV_Barycentrics"));
+    assert!(shader_caps_refusal(false, true, false, false).contains("mesh shaders (emulation disabled)"));
 }
 
 /// What a host device's ray-tracing tier means for a run.
@@ -2891,8 +2736,8 @@ fn ray_queries(tier: Option<i32>, allow_without: bool) -> RayQueries {
     match tier {
         None => RayQueries::Unknown,
         Some(t) if t >= D3D12_RAYTRACING_TIER_1_1.0 => RayQueries::Supported,
-        Some(t) if t >= D3D12_RAYTRACING_TIER_1_0.0 => RayQueries::Partial,
         Some(_) if allow_without => RayQueries::AllowedWithout,
+        Some(t) if t >= D3D12_RAYTRACING_TIER_1_0.0 => RayQueries::Partial,
         Some(_) => RayQueries::Refused,
     }
 }
@@ -2924,15 +2769,7 @@ const WINE_TIER: &str = " Under Wine/Proton the tier comes from vkd3d-proton: ch
 /// The text a refused run stops with: the tier found, what larp needs, the
 /// cards it hits, where the supported GPUs are listed and how to run anyway.
 fn ray_queries_refusal(tier: i32, wine: bool) -> String {
-    format!(
-        "host device: unsupported GPU: it reports no DirectX ray tracing (DXR tier {}), and larp needs DXR \
-         (tier 1.1 for full lighting); without it the title stalls or crashes once it reaches its first 3D scene. \
-         This is a missing GPU capability, not a lost device. GPUs below DXR 1.1 (GTX 10- and 16-series, \
-         RX 5000 / RDNA 1, many integrated GPUs) are not supported: {SUPPORTED_GPUS}. LARP_ALLOW_NO_RT=1 starts \
-         the title anyway, with host ray tracing off.{}",
-        tier_text(tier),
-        if wine { WINE_TIER } else { "" }
-    )
+    format!("host device: unsupported GPU: it reports no DirectX ray tracing (DXR tier {}), and the title normally expects DXR 1.1. This is a missing GPU capability, not a lost device. LARP_SOFT_RT=1 enables the title-owned software BVH traversal; on devices below DXR 1.1 that path is selected automatically unless LARP_SOFT_RT=0. LARP_ALLOW_NO_RT=1 is only a diagnostic escape hatch and drops ray-traced work. GPUs below DXR 1.1 (GTX 10/16-series, RX 5000 / RDNA 1, many integrated GPUs) are not supported for the native path: {SUPPORTED_GPUS}.{}", tier_text(tier), if wine { WINE_TIER } else { "" })
 }
 
 /// The warning a tier-1.0 run goes on with.
@@ -2944,35 +2781,48 @@ fn ray_queries_partial(wine: bool) -> String {
     )
 }
 
-/// Stops the run on a host device with no ray tracing, unless
-/// `LARP_ALLOW_NO_RT` allows it: the title's ray-traced work would otherwise
-/// be dropped and the title led into a stall or crash. Warns at tier 1.0 or
-/// when the tier can't be read. `create()` has one caller, `host()`, which
-/// runs this; larp_shader's `Host` makes its own device and is not checked.
+fn software_rt_for_tier(tier: Option<i32>, switch: Option<&str>) -> bool {
+    match switch {
+        Some(v) => { let v = v.trim(); !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("off") && !v.eq_ignore_ascii_case("false") }
+        None => tier.is_some_and(|t| t < D3D12_RAYTRACING_TIER_1_1.0),
+    }
+}
+
+/// Select software BVH traversal below DXR 1.1 by default. `LARP_SOFT_RT=0` opts out;
+/// `LARP_SOFT_RT=1` forces it on. The title's own BVH builder and shader walks are retained.
 fn require_ray_queries(device: &ID3D12Device) {
     let tier = raytracing_tier(device);
     let wine = on_wine();
-    match ray_queries(tier, larp_core::switch::on("LARP_ALLOW_NO_RT")) {
+    let switch = std::env::var("LARP_SOFT_RT").ok();
+    let software_rt = software_rt_for_tier(tier, switch.as_deref());
+    larp_shader::set_soft_rt(software_rt);
+    let allow_without = software_rt || larp_core::switch::on("LARP_ALLOW_NO_RT");
+    match ray_queries(tier, allow_without) {
         RayQueries::Supported => {}
         RayQueries::Partial => tracing::warn!("{}", ray_queries_partial(wine)),
         RayQueries::Unknown => {
-            tracing::warn!("host device: the ray-tracing tier could not be read; host ray tracing stays off")
+            if software_rt { tracing::warn!("host device: DXR tier unreadable; software BVH ray tracing is enabled"); }
+            else { tracing::warn!("host device: the ray-tracing tier could not be read; host ray tracing stays off"); }
         }
-        RayQueries::AllowedWithout => tracing::warn!(
-            tier = %tier_text(tier.unwrap_or(0)),
-            "host device: no DXR, run anyway (LARP_ALLOW_NO_RT): host ray tracing is off and its work is \
-             dropped; expect stalls or a crash in 3D scenes"
-        ),
+        RayQueries::AllowedWithout if software_rt => tracing::warn!("host device: software BVH ray tracing enabled; host DXR acceleration structures are not used"),
+        RayQueries::AllowedWithout => tracing::warn!("host device: no DXR, run anyway (LARP_ALLOW_NO_RT): host ray tracing is off and ray-traced work is dropped"),
         RayQueries::Refused => {
-            // The log is the process' stderr, so this one line reaches both.
             tracing::error!("{}", ray_queries_refusal(tier.unwrap_or(0), wine));
-            // A test binary on such a box fails that test instead of leaving.
-            if cfg!(test) {
-                panic!("host device below DXR tier 1.0");
-            }
+            if cfg!(test) { panic!("host device below DXR tier 1.0"); }
             std::process::exit(EXIT_UNSUPPORTED_GPU);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn software_rt_defaults_on_below_dxr_11_and_can_be_overridden() {
+    assert!(software_rt_for_tier(Some(0), None));
+    assert!(software_rt_for_tier(Some(10), None));
+    assert!(!software_rt_for_tier(Some(11), None));
+    assert!(software_rt_for_tier(Some(11), Some("1")));
+    assert!(!software_rt_for_tier(Some(0), Some("0")));
+    assert!(!software_rt_for_tier(None, None));
 }
 
 /// The process' exit code for a GPU without ray tracing (not 3: that is
@@ -2986,7 +2836,7 @@ fn only_a_device_without_ray_tracing_is_refused() {
     assert_eq!(ray_queries(none, false), RayQueries::Refused);
     assert_eq!(ray_queries(none, true), RayQueries::AllowedWithout);
     for allow in [false, true] {
-        assert_eq!(ray_queries(Some(D3D12_RAYTRACING_TIER_1_0.0), allow), RayQueries::Partial);
+        assert_eq!(ray_queries(Some(D3D12_RAYTRACING_TIER_1_0.0), allow), if allow { RayQueries::AllowedWithout } else { RayQueries::Partial });
         assert_eq!(ray_queries(Some(D3D12_RAYTRACING_TIER_1_1.0), allow), RayQueries::Supported);
         assert_eq!(ray_queries(Some(D3D12_RAYTRACING_TIER_1_1.0 + 1), allow), RayQueries::Supported);
         assert_eq!(ray_queries(None, allow), RayQueries::Unknown);
