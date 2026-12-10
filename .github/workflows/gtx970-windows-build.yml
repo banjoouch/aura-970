@@ -23,3 +23,11 @@ jobs:
 
       - name: Run shader translator tests
         run: cargo test --locked -p larp-shader
+
+      - name: Upload compiled executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: aura-gtx970-windows
+          path: target/release/larp.exe
+          if-no-files-found: error
+          retention-days: 14
