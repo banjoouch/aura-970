@@ -24,7 +24,7 @@
 
 | Area | What it does |
 |---|---|
-| Software ray tracing | Runs on DXR 1.0 NVIDIA cards: ray walks always miss, and the 64 shaders those drivers refuse (error `0x80070057`) are left out |
+| Software ray tracing | Opt-in `LARP_SOFT_RT=1`: leaves the title's BVH builder and structures in title memory, and translates BVH node tests to ordinary DXIL (no DXR required). `LARP_SOFT_RT_MISS=1` is an explicit all-miss diagnostic fallback, not real tracing |
 | Interior lighting without RT | Ambient light for interiors; a sunlit window no longer floods a room, less indoor haze |
 | Frame pacing | 20 real fps on an exact grid with even pacing (a late frame never shortens the next). Frame generation is included but off for now (stability first) |
 | Dynamic detail distance | Object detail distance follows the real frame rate to hold 20 fps |
