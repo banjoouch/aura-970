@@ -49,7 +49,7 @@
 
 | Área | O que faz |
 |---|---|
-| Ray tracing em software | Roda em placas NVIDIA DXR 1.0: os raios sempre "erram" e os 64 shaders que esses drivers recusam (erro `0x80070057`) ficam de fora |
+| Ray tracing em software | Opcional com `LARP_SOFT_RT=1`: mantém o construtor BVH e as estruturas do título na memória do jogo, traduzindo os testes dos nós BVH para DXIL comum (sem DXR). `LARP_SOFT_RT_MISS=1` força todos os raios a falharem como diagnóstico |
 | Luz de interiores sem RT | Luz ambiente nos interiores; janela ao sol não estoura mais a sala, menos névoa dentro de casa |
 | Ritmo de frames | 20 fps reais numa grade exata com ritmo uniforme (um frame atrasado não encurta o próximo). A geração de frames vem incluída mas desligada por enquanto (primeiro estabilizar) |
 | Distância de detalhe dinâmica | A distância de detalhe dos objetos acompanha o FPS real para segurar 20 fps |
