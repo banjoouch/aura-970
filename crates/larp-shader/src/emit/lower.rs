@@ -2578,8 +2578,6 @@ pub fn set_emulate_barycentrics(on: bool) {
 }
 
 pub fn barycentrics_emulated() -> bool {
-    #[cfg(test)]
-    if let Some(on) = TEST_EMULATE_BARYCENTRICS.get() { return on; }
     EMULATE_BARYCENTRICS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
