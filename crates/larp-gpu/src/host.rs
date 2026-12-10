@@ -2686,7 +2686,7 @@ fn shader_caps_refusal(missing_barycentrics: bool, missing_mesh_shaders: bool, w
          (D3D12 would refuse them with E_INVALIDARG and the world would not draw). This is a missing GPU \
          capability, not a lost device. No compute-based mesh-shader or barycentric fallback is implemented yet. \
          LARP_SOFT_RT=1 only preserves the title-owned software BVH traversal; it does not emulate these shader \
-         capabilities or bypass this check. GPUs lacking required D3D12 shader capabilities (GTX 10-series, \
+         capabilities or bypass this check. GPUs lacking required D3D12 shader capabilities (GTX 9-series / Maxwell, GTX 10-series, \
          RX 5000 / RDNA 1, Vega, many integrated GPUs) are not supported: {SUPPORTED_GPUS}.{}",
         if wine { WINE_SHADER_CAPS } else { "" }
     )
